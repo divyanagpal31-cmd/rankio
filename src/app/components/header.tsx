@@ -41,23 +41,23 @@ export function Header() {
 
             {/* Navigation */}
             <nav className="hidden lg:flex items-center gap-7">
-              <a href="#why-rankio-exists" className="text-sm text-muted-foreground hover:text-primary transition-colors">Platform</a>
-              <a href="#features" className="text-sm text-muted-foreground hover:text-primary transition-colors">
+              <a href="/#why-rankio-exists" className="text-sm text-muted-foreground hover:text-primary transition-colors">Platform</a>
+              <a href="/#features" className="text-sm text-muted-foreground hover:text-primary transition-colors">
                 Solutions
               </a>
-              <a href="#how-it-works" className="text-sm text-muted-foreground hover:text-primary transition-colors">
+              <a href="/#how-it-works" className="text-sm text-muted-foreground hover:text-primary transition-colors">
                 How it Works
               </a>
-              <a href="#sample-report" className="text-sm text-muted-foreground hover:text-primary transition-colors">
+              <a href="/#sample-report" className="text-sm text-muted-foreground hover:text-primary transition-colors">
                 Sample Report
               </a>
-              <a href="#pricing" className="text-sm text-muted-foreground hover:text-primary transition-colors">
+              <a href="/#pricing" className="text-sm text-muted-foreground hover:text-primary transition-colors">
                 Pricing
               </a>              
-              <a href="#why-rankio" className="text-sm text-muted-foreground hover:text-primary transition-colors">
+              <a href="/#why-rankio" className="text-sm text-muted-foreground hover:text-primary transition-colors">
                 Why Rankio
               </a>
-              <a href="#faq" className="text-sm text-muted-foreground hover:text-primary transition-colors">
+              <a href="/#faq" className="text-sm text-muted-foreground hover:text-primary transition-colors">
                 FAQs
               </a>
             </nav>
@@ -141,13 +141,13 @@ export function Header() {
             <nav className="border-t border-slate-100 py-3 lg:hidden">
               <div className="flex flex-col gap-1">
                 {[
-                  ["Platform", "#why-rankio-exists"],
-                  ["Solutions", "#features"],
-                  ["How it Works", "#how-it-works"],
-                  ["Sample Report", "#sample-report"],
-                  ["Pricing", "#pricing"],
-                  ["Why Rankio", "#why-rankio"],
-                  ["FAQs", "#faq"],
+                  ["Platform", "/#why-rankio-exists"],
+                  ["Solutions", "/#features"],
+                  ["How it Works", "/#how-it-works"],
+                  ["Sample Report", "/#sample-report"],
+                  ["Pricing", "/#pricing"],
+                  ["Why Rankio", "/#why-rankio"],
+                  ["FAQs", "/#faq"],
                 ].map(([label, href]) => (
                   <a
                     key={href}

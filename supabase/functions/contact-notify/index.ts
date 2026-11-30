@@ -173,7 +173,10 @@ serve(async (req) => {
   const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
   const serviceRoleKey = Deno.env.get("SERVICE_ROLE_KEY") ?? "";
   const resendKey = Deno.env.get("RESEND_API_KEY") ?? "";
-  const adminEmail = Deno.env.get("ADMIN_EMAIL") ?? "";
+  const adminEmails = (Deno.env.get("ADMIN_EMAIL") ?? "")
+    .split(",")
+    .map((email) => email.trim())
+    .filter(Boolean);
   const fromEmail = Deno.env.get("LEAD_FROM_EMAIL") ?? "Rankio <onboarding@resend.dev>";
   const turnstileSecret = Deno.env.get("TURNSTILE_SECRET_KEY") ?? "";
 
@@ -488,18 +491,18 @@ serve(async (req) => {
   </body>
 </html>`;
 
-  if (!resendKey || !adminEmail) {
+  if (!resendKey || adminEmails.length === 0) {
     await logAdminError(supabase, {
       source: "contact-notify",
       severity: "critical",
-      code: !adminEmail ? "MISSING_ADMIN_EMAIL" : "MISSING_RESEND_API_KEY",
-      message: !adminEmail ? "Contact admin email is not configured" : "Resend API key is not configured for contact emails",
-      details: { contact_id: contactId, email, reason, has_resend_key: Boolean(resendKey), has_admin_email: Boolean(adminEmail) },
+      code: adminEmails.length === 0 ? "MISSING_ADMIN_EMAIL" : "MISSING_RESEND_API_KEY",
+      message: adminEmails.length === 0 ? "Contact admin email is not configured" : "Resend API key is not configured for contact emails",
+      details: { contact_id: contactId, email, reason, has_resend_key: Boolean(resendKey), has_admin_email: adminEmails.length > 0 },
       userId,
       websiteUrl: normalizedWebsite || null,
     });
     return new Response(
-      JSON.stringify({ ok: true, contact_id: contactId, email_sent: false, email_error: !adminEmail ? "MISSING_ADMIN_EMAIL" : "MISSING_RESEND_API_KEY" }),
+      JSON.stringify({ ok: true, contact_id: contactId, email_sent: false, email_error: adminEmails.length === 0 ? "MISSING_ADMIN_EMAIL" : "MISSING_RESEND_API_KEY" }),
       {
         status: 200,
         headers: { "Content-Type": "application/json", ...corsHeaders },
@@ -515,7 +518,7 @@ serve(async (req) => {
     },
     body: JSON.stringify({
       from: fromEmail,
-      to: [adminEmail],
+      to: adminEmails,
       subject,
       text,
       html,

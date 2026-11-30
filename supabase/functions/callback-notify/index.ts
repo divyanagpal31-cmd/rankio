@@ -174,7 +174,10 @@ serve(async (req) => {
   const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
   const serviceRoleKey = Deno.env.get("SERVICE_ROLE_KEY") ?? "";
   const resendKey = Deno.env.get("RESEND_API_KEY") ?? "";
-  const adminEmail = Deno.env.get("ADMIN_EMAIL") ?? "";
+  const adminEmails = (Deno.env.get("ADMIN_EMAIL") ?? "")
+    .split(",")
+    .map((email) => email.trim())
+    .filter(Boolean);
   const fromEmail = Deno.env.get("LEAD_FROM_EMAIL") ?? "Rankio <onboarding@resend.dev>";
   const turnstileSecret = Deno.env.get("TURNSTILE_SECRET_KEY") ?? "";
 
@@ -294,18 +297,18 @@ serve(async (req) => {
 
   const requestId = String((requestRow as any)?.id ?? "").trim();
 
-  if (!resendKey || !adminEmail) {
+  if (!resendKey || adminEmails.length === 0) {
     await logAdminError(supabase, {
       source: "callback-notify",
       severity: "critical",
-      code: !adminEmail ? "MISSING_ADMIN_EMAIL" : "MISSING_RESEND_API_KEY",
-      message: !adminEmail ? "Callback admin email is not configured" : "Resend API key is not configured for callback emails",
-      details: { request_id: requestId, email, has_resend_key: Boolean(resendKey), has_admin_email: Boolean(adminEmail) },
+      code: adminEmails.length === 0 ? "MISSING_ADMIN_EMAIL" : "MISSING_RESEND_API_KEY",
+      message: adminEmails.length === 0 ? "Callback admin email is not configured" : "Resend API key is not configured for callback emails",
+      details: { request_id: requestId, email, has_resend_key: Boolean(resendKey), has_admin_email: adminEmails.length > 0 },
       userId,
       reportId,
       websiteUrl: normalizedWebsite || null,
     });
-    return jsonResponse({ ok: true, request_id: requestId, email_sent: false, email_error: !adminEmail ? "MISSING_ADMIN_EMAIL" : "MISSING_RESEND_API_KEY" });
+    return jsonResponse({ ok: true, request_id: requestId, email_sent: false, email_error: adminEmails.length === 0 ? "MISSING_ADMIN_EMAIL" : "MISSING_RESEND_API_KEY" });
   }
 
   const subject = `Rankio callback request: ${fullName}`;
@@ -367,7 +370,7 @@ serve(async (req) => {
   const resendRes = await fetch("https://api.resend.com/emails", {
     method: "POST",
     headers: { Authorization: `Bearer ${resendKey}`, "Content-Type": "application/json" },
-    body: JSON.stringify({ from: fromEmail, to: [adminEmail], subject, text, html, reply_to: email }),
+    body: JSON.stringify({ from: fromEmail, to: adminEmails, subject, text, html, reply_to: email }),
   });
 
   if (!resendRes.ok) {

@@ -204,6 +204,11 @@ function normalizeUrl(raw: string): string {
   return url.toString().replace(/\/$/, "");
 }
 
+function isRankioDomain(hostname: string): boolean {
+  const normalizedHostname = hostname.toLowerCase().replace(/\.$/, "");
+  return normalizedHostname === "rankio.ai" || normalizedHostname.endsWith(".rankio.ai");
+}
+
 
 function withReportUrlMetadata(rawScanData: unknown, normalizedUrl: string) {
   if (!rawScanData || typeof rawScanData !== "object") return rawScanData;
@@ -2604,6 +2609,14 @@ serve(async (req) => {
       status: 400,
       headers: { "Content-Type": "application/json", ...corsHeaders },
     });
+  }
+
+  if (isRankioDomain(new URL(normalized).hostname)) {
+    return scanErrorResponse(
+      "RANKIO_SELF_SCAN",
+      "Caught us! 😄 Rankio can’t scan itself while it’s busy scanning the web. Give another website the spotlight.",
+      422,
+    );
   }
 
   const readiness = await checkSiteReadiness(normalized);

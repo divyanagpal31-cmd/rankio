@@ -124,6 +124,19 @@ async function getUser(req: Request): Promise<{ id: string; email?: string | nul
   return { id: data.user.id, email: data.user.email };
 }
 
+async function ensureUserProfile(user: { id: string; email?: string | null }): Promise<void> {
+  const { error } = await admin
+    .from("profiles")
+    .upsert(
+      { id: user.id, email: user.email ?? null },
+      { onConflict: "id", ignoreDuplicates: true },
+    );
+
+  if (error) {
+    throw new Error(`Unable to prepare account profile: ${error.message}`);
+  }
+}
+
 async function getPayPalAccessToken(): Promise<string> {
   const response = await fetch(`${paypalApiBase}/v1/oauth2/token`, {
     method: "POST",
@@ -337,6 +350,7 @@ serve(async (req) => {
     }
 
     const user = await getUser(req);
+    await ensureUserProfile(user);
     const body = await readJson(req);
     const action = String(body.action ?? "").trim();
 

@@ -32,6 +32,11 @@ export function normalizeWebsiteInput(raw: string): string {
     throw new Error("Please enter a valid website URL");
   }
 
+  const hostname = url.hostname.toLowerCase().replace(/\.$/, "");
+  if (hostname === "rankio.ai" || hostname.endsWith(".rankio.ai")) {
+    throw new Error("Caught us! 😄 Rankio can’t scan itself while it’s busy scanning the web. Give another website the spotlight.");
+  }
+
   url.hash = "";
   if (url.pathname === "/") {
     url.pathname = "";

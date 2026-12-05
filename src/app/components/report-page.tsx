@@ -2034,6 +2034,7 @@ export function ReportPage() {
   const { subscription, loading: subscriptionLoading } = useSubscription();
   const { user, session, signOut } = useAuth();
   const [authOpen, setAuthOpen] = useState(false);
+  const [authRedirectTo, setAuthRedirectTo] = useState<string | null>(null);
   const [upgradeOpen, setUpgradeOpen] = useState(false);
   const [leavePreviewOpen, setLeavePreviewOpen] = useState(false);
   const [rescanning, setRescanning] = useState(false);
@@ -2107,6 +2108,8 @@ export function ReportPage() {
   const [unlockingReport, setUnlockingReport] = useState(false);
   const [unlockAttemptedReportId, setUnlockAttemptedReportId] = useState<string | null>(null);
   const [unlockFailedReportId, setUnlockFailedReportId] = useState<string | null>(null);
+  const unlockAttemptKeyRef = useRef<string | null>(null);
+  const unlockFailureKeyRef = useRef<string | null>(null);
   const [reportError, setReportError] = useState<string | null>(null);
   const [searchConsoleSnapshot, setSearchConsoleSnapshot] = useState<any | null>(null);
   const [searchConsoleLoading, setSearchConsoleLoading] = useState(false);
@@ -2343,7 +2346,12 @@ export function ReportPage() {
   const hasRemainingCredits = reportQuota !== null && reportsUsed < reportQuota;
   const hasSubscriptionAccess = !!user && (subscription?.lifetime_access === true || hasRemainingCredits);
   const isFullReport = !!user && String((activeReport as any)?.report_level ?? "").trim().toLowerCase() === "full";
-  const canAutoUnlockReport = !!reportId && !!user && !!activeReport && !isFullReport;
+  const reportWebsite = (activeReport as any)?.websites;
+  const reportWebsiteUserId = Array.isArray(reportWebsite)
+    ? String(reportWebsite[0]?.user_id ?? "").trim()
+    : String(reportWebsite?.user_id ?? "").trim();
+  const reportOwnershipConfirmed = !!user && reportWebsiteUserId === user.id;
+  const canAutoUnlockReport = !!reportId && !!user && !!activeReport && reportOwnershipConfirmed && !isFullReport;
   const isUnlockPending =
     unlockingReport ||
     (canAutoUnlockReport && unlockAttemptedReportId !== reportId && unlockFailedReportId !== reportId);
@@ -2363,11 +2371,16 @@ export function ReportPage() {
   const reportLevelValue = String((activeReport as any)?.report_level ?? "unknown").trim();
   const reportAccessTier = String((activeReport as any)?.access_tier_required ?? "unknown").trim();
   const upgradePromptType = needsCreditTopUp ? "credits" : needsPlanPurchase ? "plan" : null;
-  const shouldShowUpgradePrompt = !!activeReport && !!user && !hasPaidAccess && !isUnlockPending && !subscriptionLoading && !!upgradePromptType;
+  const shouldShowUpgradePrompt =
+    !!activeReport && !!user && reportOwnershipConfirmed && !hasPaidAccess && !isUnlockPending && !subscriptionLoading && !!upgradePromptType;
+  const hasActiveReport = !!activeReport;
   useEffect(() => {
-    if (!reportId || !user || !activeReport || loadingReport || unlockingReport) return;
-    if (String((activeReport as any)?.report_level ?? "").trim().toLowerCase() === "full") return;
-    if (unlockAttemptedReportId === reportId || unlockFailedReportId === reportId) return;
+    if (!reportId || !user || !hasActiveReport || !reportOwnershipConfirmed || loadingReport) return;
+    if (isFullReport) return;
+
+    const attemptKey = `${user.id}:${reportId}`;
+    if (unlockAttemptKeyRef.current === attemptKey || unlockFailureKeyRef.current === attemptKey) return;
+    unlockAttemptKeyRef.current = attemptKey;
 
     let cancelled = false;
 
@@ -2384,6 +2397,7 @@ export function ReportPage() {
       const status = String((data as any)?.status ?? "").trim();
       if (error || status !== "success") {
         console.warn("automatic report unlock failed", error ?? data);
+        unlockFailureKeyRef.current = attemptKey;
         setUnlockFailedReportId(reportId);
         setUnlockingReport(false);
         return;
@@ -2421,7 +2435,7 @@ export function ReportPage() {
     return () => {
       cancelled = true;
     };
-  }, [activeReport, loadingReport, reportId, unlockAttemptedReportId, unlockFailedReportId, unlockingReport, user]);
+  }, [hasActiveReport, isFullReport, loadingReport, reportId, reportOwnershipConfirmed, user?.id]);
 
   const linkedWebsite = (activeReport as any)?.websites ?? null;
   const display = displayUrl(
@@ -2516,6 +2530,11 @@ export function ReportPage() {
     action?.();
   };
 
+  const openUnlockAfterLogin = () => {
+    setAuthRedirectTo(`${location.pathname}${location.search}`);
+    setAuthOpen(true);
+  };
+
   const handleUnlockNow = () => {
     pendingLeaveActionRef.current = null;
     setLeavePreviewOpen(false);
@@ -2531,7 +2550,7 @@ export function ReportPage() {
       return;
     }
 
-    setAuthOpen(true);
+    openUnlockAfterLogin();
   };
 
   const headerRight = user ? (
@@ -3277,7 +3296,7 @@ export function ReportPage() {
             </Button>
           </main>
         </div>
-        <AuthModal open={authOpen} onOpenChange={setAuthOpen} redirectTo={`${location.pathname}${location.search}`} />
+        <AuthModal open={authOpen} onOpenChange={setAuthOpen} redirectTo={authRedirectTo ?? `${location.pathname}${location.search}`} />
       </>
     );
   }
@@ -3300,7 +3319,7 @@ export function ReportPage() {
             <p className="text-sm text-white/65">Loading report...</p>
           </main>
         </div>
-        <AuthModal open={authOpen} onOpenChange={setAuthOpen} redirectTo={`${location.pathname}${location.search}`} />
+        <AuthModal open={authOpen} onOpenChange={setAuthOpen} redirectTo={authRedirectTo ?? `${location.pathname}${location.search}`} />
       </>
     );
   }
@@ -3337,7 +3356,7 @@ export function ReportPage() {
             </Button>
           </main>
         </div>
-        <AuthModal open={authOpen} onOpenChange={setAuthOpen} redirectTo={`${location.pathname}${location.search}`} />
+        <AuthModal open={authOpen} onOpenChange={setAuthOpen} redirectTo={authRedirectTo ?? `${location.pathname}${location.search}`} />
       </>
     );
   }
@@ -3982,7 +4001,9 @@ Website: ${displayHost}`);
                           This preview provides an initial overview of your website. Unlock the full report to explore detailed findings, supporting explanations, prioritized recommendations, and an actionable improvement roadmap.
                         </p>
                       </div>
-                      {user ? (
+                      {user && unlockingReport ? (
+                        <Button disabled>Unlocking with your report credit…</Button>
+                      ) : user ? (
                         <Button asChild>
                           <Link
                             to="/dashboard/credits?tab=plans"
@@ -3997,7 +4018,7 @@ Website: ${displayHost}`);
                         </Button>
                       ) : (
                         <Button
-                          onClick={() => setAuthOpen(true)}
+                          onClick={openUnlockAfterLogin}
                         >
                           Unlock Full Report
                         </Button>
@@ -4844,7 +4865,7 @@ Website: ${displayHost}`);
         </AlertDialogContent>
       </AlertDialog>
 
-      <AuthModal open={authOpen} onOpenChange={setAuthOpen} redirectTo={`${location.pathname}${location.search}`} />
+      <AuthModal open={authOpen} onOpenChange={setAuthOpen} redirectTo={authRedirectTo ?? `${location.pathname}${location.search}`} />
     </>
   );
 }

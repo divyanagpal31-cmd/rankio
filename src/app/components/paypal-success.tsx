@@ -148,7 +148,7 @@ export function PayPalSuccess() {
                 </Button>
               ) : null}
               <Button asChild>
-                <Link to="/dashboard/credits">Back to plans</Link>
+                <Link to="/dashboard/credits?tab=plans">Back to plans</Link>
               </Button>
               <Button variant="outline" asChild>
                 <Link to="/">Go home</Link>
@@ -192,7 +192,7 @@ export function PayPalSuccess() {
                 <Link to="/dashboard?startScan=1">Go to Dashboard</Link>
               </Button>
               <Button variant="outline" asChild>
-                <Link to="/dashboard/credits">View plans</Link>
+                <Link to="/dashboard/credits?tab=plans">View plans</Link>
               </Button>
             </div>
           </div>

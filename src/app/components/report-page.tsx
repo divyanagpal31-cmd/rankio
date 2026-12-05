@@ -2400,6 +2400,27 @@ export function ReportPage() {
         unlockFailureKeyRef.current = attemptKey;
         setUnlockFailedReportId(reportId);
         setUnlockingReport(false);
+
+        const loginUnlockIntentKey = `rankio.reportUnlockAfterLogin.${reportId}`;
+        let shouldOpenPlans = false;
+        try {
+          shouldOpenPlans =
+            sessionStorage.getItem(loginUnlockIntentKey) === "1" &&
+            (status === "quota_finished" || status === "needs_subscription");
+          if (shouldOpenPlans) sessionStorage.removeItem(loginUnlockIntentKey);
+        } catch {
+          // ignore storage failures
+        }
+
+        if (shouldOpenPlans) {
+          navigate("/dashboard/credits?tab=plans", {
+            state: {
+              from: `${location.pathname}${location.search}`,
+              reason: "report_unlock",
+              reportId,
+            },
+          });
+        }
         return;
       }
 
@@ -2418,6 +2439,7 @@ export function ReportPage() {
         writeReportCache(reportId, resolvedReport);
         try {
           sessionStorage.setItem(getReportUnlockStorageKey(user.id, reportId), "1");
+          sessionStorage.removeItem(`rankio.reportUnlockAfterLogin.${reportId}`);
         } catch {
           // ignore storage failures
         }
@@ -2435,7 +2457,7 @@ export function ReportPage() {
     return () => {
       cancelled = true;
     };
-  }, [hasActiveReport, isFullReport, loadingReport, reportId, reportOwnershipConfirmed, user?.id]);
+  }, [hasActiveReport, isFullReport, loadingReport, location.pathname, location.search, navigate, reportId, reportOwnershipConfirmed, user?.id]);
 
   const linkedWebsite = (activeReport as any)?.websites ?? null;
   const display = displayUrl(
@@ -2532,6 +2554,13 @@ export function ReportPage() {
 
   const openUnlockAfterLogin = () => {
     setAuthRedirectTo(`${location.pathname}${location.search}`);
+    if (reportId) {
+      try {
+        sessionStorage.setItem(`rankio.reportUnlockAfterLogin.${reportId}`, "1");
+      } catch {
+        // ignore storage failures
+      }
+    }
     setAuthOpen(true);
   };
 

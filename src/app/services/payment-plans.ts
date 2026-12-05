@@ -47,7 +47,7 @@ export const paymentPlans: PaymentPlan[] = [
     amount: "59.99",
     reportQuota: 10,
     features: ["10 reports", "White-Label Reports (Coming Soon)", "Team Collaboration (Coming Soon)", "API Access (Coming Soon)", "Priority Support"],
-    cta: "Get in Touch",
+    cta: "Get 10 Reports",
     checkoutEnabled: false,
   },
 ];

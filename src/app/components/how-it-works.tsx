@@ -64,7 +64,9 @@ export function HowItWorks() {
                 <div className="relative flex min-h-[280px] items-end sm:min-h-[430px]">
                   <img
                     src={howItWorksImage}
-                    alt="How it works"
+                    alt="Illustration explaining how Rankio analyses a website and creates an AI visibility report"
+                    loading="lazy"
+                    decoding="async"
                     className="h-full w-full object-cover object-center"
                   />
 

@@ -218,7 +218,7 @@ export function HeroSection() {
                 className="inline-flex items-center gap-2 rounded-full bg-accent/10 px-4 py-1.5 border border-accent/20 backdrop-blur-sm"
               >
                 <Sparkles className="h-4 w-4 text-accent" />
-                <span className="text-sm text-white/90">AI Visibility Intelligence Platform</span>
+                <span className="text-sm text-white/90">AI Visibility Checker for AI Search</span>
               </motion.div>
               
               <motion.div 
@@ -231,8 +231,8 @@ export function HeroSection() {
                   className="max-w-none text-[38px] font-bold tracking-tight bg-gradient-to-r from-white via-white/90 to-[#c59bff] bg-clip-text text-transparent sm:text-[48px] md:text-[42px] lg:text-[56px]"
                   style={{ lineHeight: 1.08 }}
                 >
-                  <span className="block">Measure Your</span>
-                  <span className="block">Website's AI Visibility</span>
+                  <span className="block">Discover Your Website&apos;s</span>
+                  <span className="block">AI Visibility Score</span>
                 </h1>
                 <p className="max-w-xl text-[16px] leading-7 text-white/80 sm:text-[18px] md:max-w-[34rem] md:text-[17px] lg:text-[20px]">
                   Rankio analyzes your website the way modern AI search engines and assistants do. Get a detailed AI Visibility Report with actionable recommendations to improve how your business is understood, trusted, and recommended by AI.

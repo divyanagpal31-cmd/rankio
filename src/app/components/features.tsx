@@ -16,7 +16,7 @@ import { useState } from "react";
 import { useAuth } from "../providers/auth-provider";
 import { AuthModal } from "./auth-modal";
 import { Button } from "./ui/button";
-import industriesPattern from "../../assets/IndustriesWeCover-Pattern.png";
+import industriesPattern from "../../assets/IndustriesWeCover-Pattern-optimized.png";
 
 type IndustryHighlight = {
   icon: LucideIcon;

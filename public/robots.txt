@@ -1,0 +1,7 @@
+User-agent: *
+Allow: /
+Disallow: /dashboard
+Disallow: /report
+Disallow: /paypal/
+
+Sitemap: https://www.rankio.ai/sitemap.xml

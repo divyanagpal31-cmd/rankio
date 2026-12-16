@@ -1,20 +1,5 @@
 import { createBrowserRouter } from "react-router";
 import { LandingPage } from "./components/landing-page";
-import { ReportPage } from "./components/report-page";
-import { DashboardLayout } from "./components/dashboard/dashboard-layout";
-import { Overview } from "./components/dashboard/overview";
-import { MyWebsites } from "./components/dashboard/my-websites";
-import { ReportComparisonPage } from "./components/dashboard/report-comparison-page";
-import { CreditsBilling } from "./components/dashboard/credits-billing";
-import { ProfileSettings } from "./components/dashboard/profile-settings";
-import { Integrations } from "./components/dashboard/integrations";
-import { ProtectedRoute } from "./components/protected-route";
-import { TermsOfUse } from "./components/terms-of-use";
-import { PrivacyPolicy } from "./components/privacy-policy";
-import { RefundPolicy } from "./components/refund-policy";
-import { ContactUs } from "./components/contact-us";
-import { PayPalSuccess } from "./components/paypal-success";
-import { PayPalCancel } from "./components/paypal-cancel";
 import { ScrollManager } from "./components/scroll-manager";
 
 export const router = createBrowserRouter([
@@ -27,63 +12,111 @@ export const router = createBrowserRouter([
       },
       {
         path: "/terms",
-        element: <TermsOfUse />,
+        lazy: async () => {
+          const { TermsOfUse } = await import("./components/terms-of-use");
+          return { Component: TermsOfUse };
+        },
       },
       {
         path: "/privacy",
-        element: <PrivacyPolicy />,
+        lazy: async () => {
+          const { PrivacyPolicy } = await import("./components/privacy-policy");
+          return { Component: PrivacyPolicy };
+        },
       },
       {
         path: "/refund-policy",
-        element: <RefundPolicy />,
+        lazy: async () => {
+          const { RefundPolicy } = await import("./components/refund-policy");
+          return { Component: RefundPolicy };
+        },
       },
       {
         path: "/contact",
-        element: <ContactUs />,
+        lazy: async () => {
+          const { ContactUs } = await import("./components/contact-us");
+          return { Component: ContactUs };
+        },
       },
       {
         path: "/report",
-        element: <ReportPage />,
+        lazy: async () => {
+          const { ReportPage } = await import("./components/report-page");
+          return { Component: ReportPage };
+        },
       },
       {
         path: "/paypal/success",
-        element: <PayPalSuccess />,
+        lazy: async () => {
+          const { PayPalSuccess } = await import("./components/paypal-success");
+          return { Component: PayPalSuccess };
+        },
       },
       {
         path: "/paypal/cancel",
-        element: <PayPalCancel />,
+        lazy: async () => {
+          const { PayPalCancel } = await import("./components/paypal-cancel");
+          return { Component: PayPalCancel };
+        },
       },
       {
         path: "/dashboard",
-        element: (
-          <ProtectedRoute>
-            <DashboardLayout />
-          </ProtectedRoute>
-        ),
+        lazy: async () => {
+          const [{ DashboardLayout }, { ProtectedRoute }] = await Promise.all([
+            import("./components/dashboard/dashboard-layout"),
+            import("./components/protected-route"),
+          ]);
+          function ProtectedDashboard() {
+            return (
+              <ProtectedRoute>
+                <DashboardLayout />
+              </ProtectedRoute>
+            );
+          }
+          return { Component: ProtectedDashboard };
+        },
         children: [
           {
             index: true,
-            element: <Overview />,
+            lazy: async () => {
+              const { Overview } = await import("./components/dashboard/overview");
+              return { Component: Overview };
+            },
           },
           {
             path: "reports",
-            element: <MyWebsites />,
+            lazy: async () => {
+              const { MyWebsites } = await import("./components/dashboard/my-websites");
+              return { Component: MyWebsites };
+            },
           },
           {
             path: "reports/compare",
-            element: <ReportComparisonPage />,
+            lazy: async () => {
+              const { ReportComparisonPage } = await import("./components/dashboard/report-comparison-page");
+              return { Component: ReportComparisonPage };
+            },
           },
           {
             path: "credits",
-            element: <CreditsBilling />,
+            lazy: async () => {
+              const { CreditsBilling } = await import("./components/dashboard/credits-billing");
+              return { Component: CreditsBilling };
+            },
           },
           {
             path: "settings",
-            element: <ProfileSettings />,
+            lazy: async () => {
+              const { ProfileSettings } = await import("./components/dashboard/profile-settings");
+              return { Component: ProfileSettings };
+            },
           },
           {
             path: "integrations",
-            element: <Integrations />,
+            lazy: async () => {
+              const { Integrations } = await import("./components/dashboard/integrations");
+              return { Component: Integrations };
+            },
           },
         ],
       },

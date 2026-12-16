@@ -5,8 +5,8 @@ import { useState } from "react";
 import { useAuth } from "../providers/auth-provider";
 import { Button } from "./ui/button";
 import { AuthModal } from "./auth-modal";
-import desktopSampleReport from "../../assets/sample-report-desktop.png";
-import mobileSampleReport from "../../assets/sample-report-mobile.png";
+import desktopSampleReport from "../../assets/sample-report-desktop.jpg";
+import mobileSampleReport from "../../assets/sample-report-mobile.jpg";
 
 export function SampleReport() {
   const [authModalOpen, setAuthModalOpen] = useState(false);

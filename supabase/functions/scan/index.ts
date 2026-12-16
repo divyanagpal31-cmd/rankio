@@ -1,3 +1,4 @@
+import { fetchPublic, publicAddresses, readBounded } from "../_shared/public-fetch.ts";
 import { collectSchemaTypes, calculateDetailsScore, DETAILS_SCORING_VERSION } from "../_shared/structured-scoring.ts";
 import { calculateContentScore, calculateVerticalLift, CONTENT_SCORING_VERSION, hasContentText } from "../_shared/content-scoring.ts";
 import { serve } from "https://deno.land/std@0.210.0/http/server.ts";
@@ -1065,27 +1066,15 @@ function contentChunkScores(page: PageSnapshot, chunkText: string) {
 }
 
 async function fetchText(url: string, timeoutMs = requestTimeoutMs): Promise<{ ok: boolean; status: number; text: string; contentType: string | null }> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        "User-Agent":
-          "RankioBot/1.0 (+https://rankio.ai) Mozilla/5.0",
-        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-      },
-    });
-    const contentType = response.headers.get("content-type");
-    const text = await response.text();
-    return { ok: response.ok, status: response.status, text, contentType };
-  } finally {
-    clearTimeout(timeout);
-  }
+  const response = await fetchPublic(url, timeoutMs);
+  return { ok: response.ok, status: response.status, text: response.text, contentType: response.headers.get("content-type") };
 }
 
 
 function getBrowserRenderEndpoint(): string | null {
+  // A separate renderer resolves URLs independently. Enable only when its
+  // operator enforces public-only connections and redirect validation.
+  if (Deno.env.get("BROWSER_RENDER_PUBLIC_NETWORK_ONLY") !== "true") return null;
   const endpoint = Deno.env.get("BROWSER_RENDER_URL")?.trim();
   return endpoint ? endpoint : null;
 }
@@ -1097,19 +1086,21 @@ async function fetchRenderedPage(url: string, timeoutMs = 15000): Promise<Render
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
+    await publicAddresses(url);
     const response = await fetch(endpoint.includes("?") ? `${endpoint}&url=${encodeURIComponent(url)}` : `${endpoint}?url=${encodeURIComponent(url)}`, {
       signal: controller.signal,
+      redirect: "error",
       headers: {
         "User-Agent": "RankioBot/1.0 (+https://rankio.ai) Mozilla/5.0",
         Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
       },
     });
     const contentType = response.headers.get("content-type");
-    if (!response.ok || !contentType || !contentType.toLowerCase().includes("html")) {
+    if (!response.ok || !response.body || !contentType || !contentType.toLowerCase().includes("html")) {
       return null;
     }
     return {
-      html: await response.text(),
+      html: new TextDecoder().decode(await readBounded(response.body, 2 * 1024 * 1024)),
       status: response.status,
       contentType,
       finalUrl: response.url ? response.url.replace(/\/$/, "") : null,
@@ -1121,41 +1112,20 @@ async function fetchRenderedPage(url: string, timeoutMs = 15000): Promise<Render
   }
 }
 async function fetchStatus(url: string, timeoutMs = 6000): Promise<{ status: number | null; ok: boolean }> {
-  const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), timeoutMs);
   try {
-    const response = await fetch(url, {
-      method: "HEAD",
-      signal: controller.signal,
-      headers: {
-        "User-Agent": "RankioBot/1.0 (+https://rankio.ai) Mozilla/5.0",
-        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-      },
-    });
+    const response = await fetchPublic(url, timeoutMs, "HEAD");
     if (response.status !== 405) {
       return { status: response.status, ok: response.ok };
     }
   } catch {
     // fall through to GET probe
-  } finally {
-    clearTimeout(timeout);
   }
 
-  const retryController = new AbortController();
-  const retryTimeout = setTimeout(() => retryController.abort(), timeoutMs);
   try {
-    const response = await fetch(url, {
-      signal: retryController.signal,
-      headers: {
-        "User-Agent": "RankioBot/1.0 (+https://rankio.ai) Mozilla/5.0",
-        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
-      },
-    });
+    const response = await fetchPublic(url, timeoutMs);
     return { status: response.status, ok: response.ok };
   } catch {
     return { status: null, ok: false };
-  } finally {
-    clearTimeout(retryTimeout);
   }
 }
 
@@ -1163,7 +1133,7 @@ async function enrichExternalProfiles(urls: string[]) {
   const uniqueUrls = Array.from(new Set(urls)).slice(0, 4);
   const profiles = await Promise.all(
     uniqueUrls.map(async (url) => {
-      const probe = await fetchText(url, 6000);
+      const probe = await fetchText(url, 6000).catch(() => ({ text: "", status: 0 }));
       const title = probe.text ? extractTitle(probe.text) : null;
       const description = probe.text ? readMetaTag(probe.text, "description") : null;
       return {
@@ -1313,7 +1283,7 @@ function evaluateAiCrawlerAccess(robotsTxt: string | null, groups: RobotsGroup[]
 }
 async function parseRobots(baseUrl: string) {
   const url = new URL("/robots.txt", baseUrl).toString();
-  const result = await fetchText(url, 8000);
+  const result = await fetchText(url, 8000).catch(() => ({ ok: false, text: "" }));
   if (!result.ok || !result.text) {
     return { robotsTxt: null, sitemapUrls: [], disallowPaths: [] as string[], aiCrawlerAccess: createUnknownAiCrawlerAccess() };
   }
@@ -1710,7 +1680,7 @@ async function crawlSite(normalizedUrl: string): Promise<DiscoveryResult> {
     : [new URL("/sitemap.xml", normalizedUrl).toString()];
   const sitemapUrls: string[] = [];
   for (const sitemapUrl of sitemapHints.slice(0, 3)) {
-    const sitemapResult = await fetchText(sitemapUrl, 8000);
+    const sitemapResult = await fetchText(sitemapUrl, 8000).catch(() => ({ ok: false, text: "" }));
     if (!sitemapResult.ok || !sitemapResult.text) continue;
     const discovered = parseSitemapUrls(sitemapResult.text, normalizedUrl);
     for (const discoveredUrl of discovered) {
@@ -1735,8 +1705,8 @@ async function crawlSite(normalizedUrl: string): Promise<DiscoveryResult> {
     const url = crawlQueue.shift();
     if (!url || pageMap.has(url) || !isLikelyContentPageUrl(url) || isPathDisallowed(url, robots.disallowPaths)) continue;
     const renderedPage = renderLayerEnabled ? await fetchRenderedPage(url) : null;
-    const result = await fetchText(url, 10000);
-    if (!result.text) continue;
+    const result = await fetchText(url, 10000).catch(() => null);
+    if (!result?.text) continue;
 
     const html = renderedPage?.html?.trim() ? renderedPage.html : result.text;
     if (!isLikelyHtmlResponse(renderedPage?.contentType ?? result.contentType, html)) continue;
@@ -2267,29 +2237,12 @@ async function canCreateFullReport(
     .select("status, current_period_end, plan, plan_slug, report_quota, reports_used, lifetime_access")
     .eq("user_id", userId)
     .in("status", ["active", "trialing"])
-    .order("updated_at", { ascending: false })
-    .order("current_period_end", { ascending: false, nullsFirst: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (error || !isSubscriptionActive((data ?? null) as SubscriptionRow | null, now)) {
-    return { allowed: false, exhausted: false };
-  }
-
-  const row = (data ?? null) as SubscriptionRow | null;
-  if (!row) return { allowed: false, exhausted: false };
-
-  if (row.lifetime_access) {
-    return { allowed: true, exhausted: false };
-  }
-
-  const quota = typeof row.report_quota === "number" ? row.report_quota : Number(row.report_quota ?? 0);
-  const used = typeof row.reports_used === "number" ? row.reports_used : Number(row.reports_used ?? 0);
-  if (quota > 0 && used < quota) {
-    return { allowed: true, exhausted: false };
-  }
-
-  return { allowed: false, exhausted: true };
+    .limit(1000);
+  if (error) return { allowed: false, exhausted: false };
+  const active = ((data ?? []) as SubscriptionRow[]).filter(row => isSubscriptionActive(row, now));
+  const allowed = active.some(row => row.lifetime_access ||
+    Number(row.report_quota ?? 0) > Number(row.reports_used ?? 0));
+  return { allowed, exhausted: active.length > 0 && !allowed };
 }
 
 async function consumePaidReportCredit(supabase: any, userId: string | null, reportId: string) {

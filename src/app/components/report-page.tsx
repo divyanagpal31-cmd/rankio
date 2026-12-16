@@ -2056,9 +2056,22 @@ export function ReportPage() {
   const [scanComplete, setScanComplete] = useState(false);
   const [stalePromptOpen, setStalePromptOpen] = useState(false);
   const scanAbortControllerRef = useRef<AbortController | null>(null);
+  const reportHeaderObserverRef = useRef<ResizeObserver | null>(null);
   const scanJobIdRef = useRef<string | null>(null);
   const pendingLeaveActionRef = useRef<(() => void) | null>(null);
   const lastActiveAtRef = useRef(Date.now());
+
+  const setReportHeader = useCallback((header: HTMLElement | null) => {
+    reportHeaderObserverRef.current?.disconnect();
+    reportHeaderObserverRef.current = null;
+    const page = header?.closest<HTMLElement>(".rankio-report-page");
+    if (!page || !header) return;
+    const updateHeight = () => page.style.setProperty("--report-header-height", `${header.getBoundingClientRect().height}px`);
+    updateHeight();
+    const observer = new ResizeObserver(updateHeight);
+    observer.observe(header);
+    reportHeaderObserverRef.current = observer;
+  }, []);
 
   useEffect(() => {
     const markActive = () => {
@@ -3673,8 +3686,8 @@ Website: ${displayHost}`);
 
   return (
     <>
-      <div className="rankio-report-page min-h-screen w-full min-w-0 overflow-x-hidden bg-[#0b1022] text-white">
-        <header data-report-sticky-header className="report-screen-chrome sticky top-0 z-50 border-b border-border/40 bg-white backdrop-blur-md">
+      <div className="rankio-report-page min-h-screen w-full min-w-0 overflow-x-clip bg-[#0b1022] text-white">
+        <header ref={setReportHeader} data-report-sticky-header className="report-screen-chrome sticky top-0 z-50 border-b border-border/40 bg-white backdrop-blur-md">
           <div className="container mx-auto max-w-7xl px-4 md:px-6">
             <div className="flex min-w-0 min-h-20 items-center justify-between gap-3 py-2 sm:gap-4">
               <div className="flex items-center gap-4">
@@ -3781,7 +3794,7 @@ Website: ${displayHost}`);
               </div>
             </div>
           </section>
-          <div className="report-mobile-section-nav sticky top-20 z-30 -mx-4 overflow-x-auto border-y border-white/10 bg-[#0b1022]/95 px-4 py-3 backdrop-blur-xl lg:hidden">
+          <div className="report-mobile-section-nav sticky top-[var(--report-header-height,5rem)] z-30 -mx-4 overflow-x-auto border-y border-white/10 bg-[#0b1022]/95 px-4 py-3 backdrop-blur-xl lg:hidden">
             <nav className="flex min-w-max items-center gap-2" aria-label="Report sections">
               {[
                 { id: "executive-summary", label: "Executive Summary", icon: BarChart3 },
@@ -3819,7 +3832,7 @@ Website: ${displayHost}`);
           </div>
           <div className="grid gap-6 lg:grid-cols-[270px_minmax(0,1fr)] xl:grid-cols-[280px_minmax(0,1fr)]">
             <aside className="report-sidebar hidden lg:block">
-              <div className="sticky top-[7.5rem] rounded-[24px] border border-white/10 bg-white/5 p-5 backdrop-blur-xl">
+              <div className="sticky top-[calc(var(--report-header-height,8rem)_+_1rem)] max-h-[calc(100dvh_-_var(--report-header-height,8rem)_-_2rem)] overflow-y-auto rounded-[24px] border border-white/10 bg-white/5 p-5 backdrop-blur-xl">
                 <p className="text-[24px] font-semibold tracking-tight text-white">Rankio Intelligence</p>
 
                 <nav className="mt-8 space-y-2">

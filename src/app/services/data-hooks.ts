@@ -521,8 +521,7 @@ export function useSubscription() {
           .in("status", ["active", "trialing"])
           .order("updated_at", { ascending: false })
           .order("current_period_end", { ascending: false, nullsFirst: false })
-          .limit(1)
-          .maybeSingle();
+          .limit(1000);
 
         if (error) {
           setError(error.message);
@@ -531,8 +530,15 @@ export function useSubscription() {
           return;
         }
 
-        const row = normalizeSubscription((data as Subscription | null) ?? null);
+        const activeRows = ((data ?? []) as Subscription[]).filter(row =>
+          row.lifetime_access || !row.current_period_end || new Date(row.current_period_end).getTime() >= Date.now()
+        );
+        const row = normalizeSubscription(activeRows[0] ?? null);
         if (row) {
+          // Display the remaining balance across separate purchases.
+          row.lifetime_access = activeRows.some(item => item.lifetime_access);
+          row.report_quota = activeRows.reduce((sum, item) => sum + Number(item.report_quota ?? 0), 0);
+          row.reports_used = activeRows.reduce((sum, item) => sum + Number(item.reports_used ?? 0), 0);
           setData(row);
           setError(null);
           setLoading(false);

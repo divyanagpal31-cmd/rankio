@@ -105,6 +105,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
       if (!previousUserId && nextUserId) {
         void claimVisitorScansWithRetry();
+        // Reconcile captures completed before a browser or database interruption.
+        // Defer the request outside the Supabase auth state callback.
+        window.setTimeout(() => {
+          void supabase.functions.invoke("paypal-checkout", { body: { action: "recover_orders" } })
+            .then(({ data, error }) => {
+              if (!error && Number(data?.recovered ?? 0) > 0) {
+                window.dispatchEvent(new Event("rankio:subscription-updated"));
+              }
+            }).catch(() => {});
+        }, 0);
       }
     };
 

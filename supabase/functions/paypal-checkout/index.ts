@@ -1,581 +1,192 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.45.4";
 import { serve } from "https://deno.land/std@0.210.0/http/server.ts";
+import { handlePayPalWebhook } from "../_shared/paypal-webhook.ts";
 
-type PayPalPlanId = "starter" | "growth";
-
-type PayPalPlan = {
-  id: PayPalPlanId;
-  name: string;
-  amount: string;
-  reportQuota: number;
-};
-
-const plans: Record<PayPalPlanId, PayPalPlan> = {
-  starter: { id: "starter", name: "AI Visibility Report", amount: "9.99", reportQuota: 1 },
-  growth: { id: "growth", name: "Team Pack", amount: "34.99", reportQuota: 5 },
-};
-
-const corsHeaders = {
+const plans = {
+  starter: { name: "AI Visibility Report", amount: "9.99" },
+  growth: { name: "Team Pack", amount: "34.99" },
+} as const;
+type PlanId = keyof typeof plans;
+const url = Deno.env.get("SUPABASE_URL") ?? "";
+let key = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+try {
+  const keys = JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS") ?? "{}");
+  key = keys.default || key;
+} catch { /* use legacy service key */ }
+const clientId = Deno.env.get("PAYPAL_CLIENT_ID") ?? "";
+const secret = Deno.env.get("PAYPAL_CLIENT_SECRET") ?? "";
+const base = (Deno.env.get("PAYPAL_API_BASE") ?? "https://api-m.sandbox.paypal.com").replace(/\/$/, "");
+const currency = (Deno.env.get("PAYPAL_CURRENCY") ?? "USD").toUpperCase();
+const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
-
-const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-const paypalClientId = Deno.env.get("PAYPAL_CLIENT_ID") ?? "";
-const paypalClientSecret = Deno.env.get("PAYPAL_CLIENT_SECRET") ?? "";
-const paypalApiBase = (Deno.env.get("PAYPAL_API_BASE") ?? "https://api-m.sandbox.paypal.com").replace(/\/$/, "");
-const paypalCurrency = (Deno.env.get("PAYPAL_CURRENCY") ?? "USD").trim().toUpperCase();
-const appName = Deno.env.get("APP_NAME") ?? "Rankio";
-
-function getSupabaseSecretKey(): string {
-  const secretKeysRaw = Deno.env.get("SUPABASE_SECRET_KEYS") ?? "";
-  if (secretKeysRaw) {
-    try {
-      const parsed = JSON.parse(secretKeysRaw) as Record<string, string | undefined>;
-      const defaultKey = String(parsed.default ?? parsed["default"] ?? "").trim();
-      if (defaultKey) return defaultKey;
-    } catch {
-      // ignore malformed json and fall back to legacy key
-    }
-  }
-
-  return Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+const admin = createClient(url, key, { auth: { persistSession: false, autoRefreshToken: false } });
+function json(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), { status, headers: { ...cors, "Content-Type": "application/json" } });
 }
-
-const supabaseSecretKey = getSupabaseSecretKey();
-
-if (!supabaseUrl || !supabaseSecretKey || !paypalClientId || !paypalClientSecret) {
-  console.warn("PayPal checkout function is missing required environment variables.");
+function planFor(value: unknown): PlanId {
+  if (value !== "starter" && value !== "growth") throw new Error("Unsupported plan");
+  return value;
 }
-
-const admin = createClient(supabaseUrl, supabaseSecretKey, {
-  auth: {
-    autoRefreshToken: false,
-    persistSession: false,
-  },
-});
-
-function json(body: Record<string, unknown>, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": "application/json", ...corsHeaders },
-  });
+async function paypal(path: string, init: RequestInit = {}, token?: string): Promise<any> {
+  const headers = new Headers(init.headers);
+  headers.set("Authorization", token ? "Bearer " + token : "Basic " + btoa(clientId + ":" + secret));
+  if (token) headers.set("Content-Type", "application/json");
+  const response = await fetch(base + path, { ...init, headers });
+  const result = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error("PayPal request failed (" + response.status + ")");
+  return result;
 }
-
-
-
-async function logAdminError(
-  supabase: any,
-  entry: {
-    source: string;
-    severity?: "info" | "warning" | "error" | "critical";
-    code?: string;
-    message: string;
-    details?: Record<string, unknown>;
-    userId?: string | null;
-    reportId?: string | null;
-    websiteUrl?: string | null;
-  },
-) {
-  try {
-    await supabase.from("admin_error_logs").insert({
-      source: entry.source,
-      severity: entry.severity ?? "error",
-      code: entry.code ?? null,
-      message: entry.message,
-      details: entry.details ?? {},
-      user_id: entry.userId ?? null,
-      report_id: entry.reportId ?? null,
-      website_url: entry.websiteUrl ?? null,
-    });
-  } catch (error) {
-    console.error("admin error log insert failed", error);
-  }
-}
-
-async function readJson(req: Request): Promise<Record<string, unknown>> {
-  try {
-    return (await req.json()) as Record<string, unknown>;
-  } catch {
-    return {};
-  }
-}
-
-async function getUser(req: Request): Promise<{ id: string; email?: string | null }> {
-  const authHeader = req.headers.get("Authorization") ?? "";
-  if (!authHeader) throw new Error("Missing authorization header");
-
-  const authClient = createClient(supabaseUrl, supabaseSecretKey, {
-    auth: {
-      autoRefreshToken: false,
-      persistSession: false,
-    },
-    global: {
-      headers: { Authorization: authHeader },
-    },
-  });
-
-  const { data, error } = await authClient.auth.getUser();
-  if (error || !data.user) {
-    throw new Error("Unable to verify account");
-  }
-
-  return { id: data.user.id, email: data.user.email };
-}
-
-async function ensureUserProfile(user: { id: string; email?: string | null }): Promise<void> {
-  const { error } = await admin
-    .from("profiles")
-    .upsert(
-      { id: user.id, email: user.email ?? null },
-      { onConflict: "id", ignoreDuplicates: true },
-    );
-
-  if (error) {
-    throw new Error(`Unable to prepare account profile: ${error.message}`);
-  }
-}
-
-async function getPayPalAccessToken(): Promise<string> {
-  const response = await fetch(`${paypalApiBase}/v1/oauth2/token`, {
-    method: "POST",
-    headers: {
-      Authorization: `Basic ${btoa(`${paypalClientId}:${paypalClientSecret}`)}`,
-      "Content-Type": "application/x-www-form-urlencoded",
-    },
+async function accessToken(): Promise<string> {
+  const result = await paypal("/v1/oauth2/token", {
+    method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: "grant_type=client_credentials",
   });
-
-  const payload = (await response.json().catch(() => ({}))) as Record<string, unknown>;
-  if (!response.ok) {
-    const message = String(payload?.error_description ?? payload?.error ?? "Unable to authenticate with PayPal");
-    throw new Error(message);
-  }
-
-  const accessToken = String(payload?.access_token ?? "").trim();
-  if (!accessToken) {
-    throw new Error("PayPal did not return an access token");
-  }
-
-  return accessToken;
+  if (!result.access_token) throw new Error("PayPal access token unavailable");
+  return result.access_token;
 }
-
-async function paypalRequest<T>(accessToken: string, path: string, init: RequestInit = {}): Promise<T> {
-  const response = await fetch(`${paypalApiBase}${path}`, {
-    ...init,
-    headers: {
-      Authorization: `Bearer ${accessToken}`,
-      "Content-Type": "application/json",
-      ...(init.headers ?? {}),
-    },
-  });
-
-  const payload = (await response.json().catch(() => ({}))) as T & Record<string, unknown>;
-  if (!response.ok) {
-    const message = String((payload as any)?.message ?? (payload as any)?.name ?? "PayPal request failed");
-    throw new Error(message);
+function returnUrl(value: unknown, path: string): string {
+  const target = new URL(String(value));
+  const origins = ["https://www.rankio.ai", "https://rankio.ai",
+    ...(Deno.env.get("PAYPAL_RETURN_ORIGINS") ?? "").split(",").map(s => s.trim()).filter(Boolean)];
+  if (base === "https://api-m.sandbox.paypal.com") origins.push("http://localhost:5173", "http://127.0.0.1:5173");
+  if (!origins.includes(target.origin) || target.pathname !== path || target.username || target.password) {
+    throw new Error("Invalid checkout return URL");
   }
-  return payload;
+  return target.toString();
 }
-
-function getOrderStatus(order: Record<string, unknown> | null | undefined): string {
-  return String(order?.status ?? "").trim().toUpperCase();
+async function userId(req: Request): Promise<string> {
+  const bearer = req.headers.get("Authorization") ?? "";
+  if (!bearer.startsWith("Bearer ")) throw new Error("Sign in required");
+  const { data, error } = await admin.auth.getUser(bearer.slice(7));
+  if (error || !data.user) throw new Error("Sign in required");
+  const { error: profileError } = await admin.from("profiles").upsert(
+    { id: data.user.id, email: data.user.email ?? null }, { onConflict: "id", ignoreDuplicates: true },
+  );
+  if (profileError) throw new Error("Unable to prepare account");
+  return data.user.id;
 }
-
-function getPayerId(order: Record<string, unknown> | null | undefined): string | null {
-  return String((order?.payer as Record<string, unknown> | undefined)?.payer_id ?? "").trim() || null;
+function matchesAmount(amount: any, plan: PlanId) {
+  return amount && String(amount.value) === plans[plan].amount &&
+    String(amount.currency_code).toUpperCase() === currency;
 }
-
-function getCaptureId(order: Record<string, unknown> | null | undefined): string | null {
-  const purchaseUnits = Array.isArray(order?.purchase_units) ? order?.purchase_units : [];
-  for (const unit of purchaseUnits as Record<string, unknown>[]) {
-    const payments = unit?.payments as Record<string, unknown> | undefined;
-    const captures = Array.isArray(payments?.captures) ? payments?.captures : [];
-    const capture = captures[0] as Record<string, unknown> | undefined;
-    const captureId = String(capture?.id ?? "").trim();
-    if (captureId) return captureId;
-  }
-  return null;
-}
-
-function getCapturedAmount(order: Record<string, unknown> | null | undefined, plan: PayPalPlan): { amount: string; currency: string } {
-  const purchaseUnits = Array.isArray(order?.purchase_units) ? order?.purchase_units : [];
-  for (const unit of purchaseUnits as Record<string, unknown>[]) {
-    const payments = unit?.payments as Record<string, unknown> | undefined;
-    const captures = Array.isArray(payments?.captures) ? payments?.captures : [];
-    const capture = captures[0] as Record<string, unknown> | undefined;
-    const captureAmount = capture?.amount as Record<string, unknown> | undefined;
-    const value = String(captureAmount?.value ?? "").trim();
-    const currencyCode = String(captureAmount?.currency_code ?? "").trim().toUpperCase();
-    if (value) {
-      return { amount: value, currency: currencyCode || paypalCurrency };
-    }
-
-    const unitAmount = unit?.amount as Record<string, unknown> | undefined;
-    const unitValue = String(unitAmount?.value ?? "").trim();
-    const unitCurrency = String(unitAmount?.currency_code ?? "").trim().toUpperCase();
-    if (unitValue) {
-      return { amount: unitValue, currency: unitCurrency || paypalCurrency };
-    }
-  }
-
-  return { amount: plan.amount, currency: paypalCurrency };
-}
-
-function getPlan(planIdRaw: unknown): PayPalPlan {
-  const planId = String(planIdRaw ?? "").trim() as PayPalPlanId;
-  const plan = plans[planId];
-  if (!plan) {
-    throw new Error("Unsupported plan");
-  }
+function checkOrder(order: any, id: string, user: string): PlanId {
+  if (order.id !== id || order.intent !== "CAPTURE" || !Array.isArray(order.purchase_units) ||
+      order.purchase_units.length !== 1) throw new Error("Invalid PayPal order");
+  const unit = order.purchase_units[0];
+  const plan = planFor(unit.reference_id);
+  if (unit.custom_id !== user || !matchesAmount(unit.amount, plan)) throw new Error("Order details do not match");
   return plan;
 }
-
-async function createSubscriptionRecord(params: {
-  userId: string;
-  orderId: string;
-  payerId?: string | null;
-  plan: PayPalPlan;
-  capture: Record<string, unknown>;
-}): Promise<Record<string, unknown>> {
-  const timestamp = new Date().toISOString();
-  const payload = {
-    user_id: params.userId,
-    plan_name: params.plan.name,
-    plan: params.plan.name,
-    plan_slug: params.plan.id,
-    report_quota: params.plan.reportQuota,
-    reports_used: 0,
-    lifetime_access: false,
-    status: "active",
-    payment_provider: "paypal",
-    payment_customer_id: params.payerId ?? null,
-    payment_subscription_id: null,
-    payment_order_id: params.orderId,
-    start_date: timestamp,
-    end_date: null,
-    current_period_end: null,
-    updated_at: timestamp,
-  };
-
-  const { error: expireError } = await admin
-    .from("subscriptions")
-    .update({
-      status: "expired",
-      end_date: timestamp,
-      current_period_end: timestamp,
-      updated_at: timestamp,
-    })
-    .eq("user_id", params.userId)
-    .in("status", ["active", "trialing", "pending"]);
-
-  if (expireError) {
-    throw new Error(expireError.message);
+async function ensureRecorded(user: string, id: string, plan: PlanId) {
+  // Ignore duplicates and then verify the existing row. Never overwrite a purchase.
+  const { error } = await admin.from("payment_transactions").upsert({
+    user_id: user, provider: "paypal", provider_order_id: id, status: "CREATED",
+    plan_slug: plan, plan_name: plans[plan].name, amount: plans[plan].amount, currency,
+  }, { onConflict: "provider,provider_order_id", ignoreDuplicates: true });
+  if (error) throw new Error("Unable to record checkout");
+}
+async function grantCompleted(order: any, id: string, user: string, plan: PlanId) {
+  if (checkOrder(order, id, user) !== plan || order.status !== "COMPLETED") {
+    throw new Error("Payment is not complete");
   }
-
-  const { data, error } = await admin.from("subscriptions").insert(payload).select("*").single();
-  if (error) throw new Error(error.message);
-
-  const capturedAmount = getCapturedAmount(params.capture, params.plan);
-  const { data: transaction, error: transactionError } = await admin
-    .from("payment_transactions")
-    .upsert(
-      {
-        user_id: params.userId,
-        subscription_id: (data as any).id,
-        provider: "paypal",
-        provider_order_id: params.orderId,
-        provider_capture_id: getCaptureId(params.capture),
-        provider_payer_id: params.payerId ?? null,
-        status: getOrderStatus(params.capture) || "COMPLETED",
-        plan_slug: params.plan.id,
-        plan_name: params.plan.name,
-        amount: capturedAmount.amount,
-        currency: capturedAmount.currency,
-        raw_payload: params.capture,
-        updated_at: timestamp,
-      },
-      { onConflict: "provider,provider_order_id" },
-    )
-    .select("*")
-    .single();
-  if (transactionError) throw new Error(transactionError.message);
-
-  const { data: linkedSubscription, error: linkError } = await admin
-    .from("subscriptions")
-    .update({
-      latest_payment_transaction_id: (transaction as any).id,
-      updated_at: timestamp,
-    })
-    .eq("id", (data as any).id)
-    .select("*")
-    .single();
-  if (linkError) throw new Error(linkError.message);
-
-  return linkedSubscription as Record<string, unknown>;
+  const captures = order.purchase_units[0]?.payments?.captures;
+  const capture = Array.isArray(captures) && captures.length === 1 ? captures[0] : null;
+  if (!capture?.id || capture.status !== "COMPLETED" || !matchesAmount(capture.amount, plan)) {
+    throw new Error("A completed capture with the expected amount is required");
+  }
+  await ensureRecorded(user, id, plan);
+  const { data, error } = await admin.rpc("record_verified_paypal_purchase", {
+    p_user_id: user, p_order_id: id, p_capture_id: capture.id,
+    p_payer_id: order.payer?.payer_id ?? null, p_plan: plan,
+    p_amount: plans[plan].amount, p_currency: currency,
+    p_payload: { order_id: id, capture_id: capture.id, status: capture.status },
+  });
+  if (error) throw new Error("Payment received. Credit recording is pending. Please retry.");
+  return data;
 }
 
-serve(async (req) => {
-  if (req.method === "OPTIONS") {
-    return new Response("ok", { headers: corsHeaders });
+serve(async req => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: cors });
+  if (req.method !== "POST") return json({ error: "Method not allowed" }, 405);
+  if (!url || !key || !clientId || !secret ||
+      !["https://api-m.sandbox.paypal.com", "https://api-m.paypal.com"].includes(base)) {
+    return json({ error: "Payment checkout is not available right now." }, 500);
   }
-
-  if (req.method !== "POST") {
-    return json({ error: "Method not allowed" }, 405);
-  }
-
   try {
-    if (!supabaseUrl || !supabaseSecretKey || !paypalClientId || !paypalClientSecret) {
-      if (supabaseUrl && supabaseSecretKey) {
-        await logAdminError(admin, {
-          source: "paypal-checkout",
-          severity: "critical",
-          code: "PAYPAL_CONFIG_MISSING",
-          message: "PayPal checkout is missing required environment variables",
-          details: {
-            has_supabase_url: Boolean(supabaseUrl),
-            has_supabase_secret_key: Boolean(supabaseSecretKey),
-            has_paypal_client_id: Boolean(paypalClientId),
-            has_paypal_client_secret: Boolean(paypalClientSecret),
-          },
-        });
-      }
-      return json(
-        {
-          error: "Payment checkout is not available right now. Please try again later or contact support.",
-        },
-        500,
-      );
+    if (req.headers.has("paypal-transmission-sig")) {
+      if (!Deno.env.get("PAYPAL_WEBHOOK_ID")) return new Response(null, { status: 503 });
+      return await handlePayPalWebhook(req, admin, base, clientId, secret, await accessToken());
     }
-
-    const user = await getUser(req);
-    await ensureUserProfile(user);
-    const body = await readJson(req);
-    const action = String(body.action ?? "").trim();
-
-    if (action === "create_order") {
-      const plan = getPlan(body.plan_id);
-      const returnUrl = String(body.return_url ?? "").trim();
-      const cancelUrl = String(body.cancel_url ?? "").trim();
-      if (!returnUrl || !cancelUrl) {
-        return json({ error: "Missing return or cancel URL" }, 400);
-      }
-
-      const accessToken = await getPayPalAccessToken();
-      const order = await paypalRequest<Record<string, unknown>>(accessToken, "/v2/checkout/orders", {
-        method: "POST",
-        body: JSON.stringify({
+    const user = await userId(req);
+    const body = await req.json();
+    if (body.action === "create_order") {
+      const plan = planFor(body.plan_id);
+      const returnTo = returnUrl(body.return_url, "/paypal/success");
+      const cancelTo = returnUrl(body.cancel_url, "/paypal/cancel");
+      const token = await accessToken();
+      const order = await paypal("/v2/checkout/orders", {
+        method: "POST", body: JSON.stringify({
           intent: "CAPTURE",
-          purchase_units: [
-            {
-              reference_id: plan.id,
-              custom_id: user.id,
-              description: `${appName} ${plan.name} plan`,
-              amount: {
-                currency_code: paypalCurrency,
-                value: plan.amount,
-              },
-            },
-          ],
-          application_context: {
-            brand_name: appName,
-            landing_page: "LOGIN",
-            user_action: "PAY_NOW",
-            shipping_preference: "NO_SHIPPING",
-            return_url: returnUrl,
-            cancel_url: cancelUrl,
-          },
+          purchase_units: [{ reference_id: plan, custom_id: user, description: plans[plan].name,
+            amount: { currency_code: currency, value: plans[plan].amount } }],
+          application_context: { brand_name: Deno.env.get("APP_NAME") ?? "Rankio",
+            user_action: "PAY_NOW", shipping_preference: "NO_SHIPPING",
+            return_url: returnTo, cancel_url: cancelTo },
         }),
-      });
-
-      const approvalLink = Array.isArray(order.links)
-        ? order.links.find((link: any) => String(link?.rel ?? "") === "approve" || String(link?.rel ?? "") === "payer-action")
-        : null;
-      const orderId = String(order.id ?? "").trim();
-      const approvalUrl = String(approvalLink?.href ?? "").trim();
-
-      if (!orderId || !approvalUrl) {
-        return json({ error: "PayPal did not return an approval URL" }, 500);
-      }
-
-      return json({
-        order_id: orderId,
-        approval_url: approvalUrl,
-        plan_id: plan.id,
-        amount: plan.amount,
-        currency: paypalCurrency,
-      });
+      }, token);
+      const approval = order.links?.find((link: any) => ["approve", "payer-action"].includes(link.rel))?.href;
+      if (!order.id || !approval) throw new Error("PayPal approval link unavailable");
+      await ensureRecorded(user, order.id, plan);
+      return json({ order_id: order.id, approval_url: approval, plan_id: plan,
+        amount: plans[plan].amount, currency });
     }
-
-    if (action === "capture_order") {
-      const orderId = String(body.order_id ?? "").trim();
-      if (!orderId) return json({ error: "Missing order ID" }, 400);
-
-      const accessToken = await getPayPalAccessToken();
-      const order = await paypalRequest<Record<string, unknown>>(accessToken, `/v2/checkout/orders/${encodeURIComponent(orderId)}`, {
-        method: "GET",
-      });
-
-      const purchaseUnit = Array.isArray(order.purchase_units) ? (order.purchase_units[0] as Record<string, unknown> | undefined) : undefined;
-      const plan = getPlan(purchaseUnit?.reference_id);
-      const orderUserId = String(purchaseUnit?.custom_id ?? "").trim();
-      if (orderUserId && orderUserId !== user.id) {
-        return json({ error: "This order does not belong to the signed-in account." }, 403);
-      }
-
-      const existingSubscription = await admin
-        .from("subscriptions")
-        .select("*")
-        .eq("user_id", user.id)
-        .eq("payment_order_id", orderId)
-        .maybeSingle();
-      if (existingSubscription.data) {
-        const capturedAmount = getCapturedAmount(order, plan);
-        const { data: transaction } = await admin
-          .from("payment_transactions")
-          .upsert(
-            {
-              user_id: user.id,
-              subscription_id: (existingSubscription.data as any).id,
-              provider: "paypal",
-              provider_order_id: orderId,
-              provider_capture_id: getCaptureId(order),
-              provider_payer_id: getPayerId(order),
-              status: getOrderStatus(order) || "COMPLETED",
-              plan_slug: plan.id,
-              plan_name: plan.name,
-              amount: capturedAmount.amount,
-              currency: capturedAmount.currency,
-              raw_payload: order,
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: "provider,provider_order_id" },
-          )
-          .select("id")
-          .single();
-
-        if ((transaction as any)?.id) {
-          await admin
-            .from("subscriptions")
-            .update({
-              latest_payment_transaction_id: (transaction as any).id,
-              updated_at: new Date().toISOString(),
-            })
-            .eq("id", (existingSubscription.data as any).id);
-        }
-
-        return json({
-          order_id: orderId,
-          plan_id: plan.id,
-          subscription: existingSubscription.data,
-        });
-      }
-
-      const orderStatus = getOrderStatus(order);
-      let capture: Record<string, unknown> = order;
-      if (orderStatus !== "COMPLETED") {
+    if (body.action === "capture_order") {
+      const id = String(body.order_id ?? "").trim();
+      if (!/^[A-Z0-9]{10,40}$/.test(id)) return json({ error: "Invalid order ID" }, 400);
+      const token = await accessToken();
+      const path = "/v2/checkout/orders/" + id;
+      let order = await paypal(path, {}, token);
+      const plan = checkOrder(order, id, user);
+      await ensureRecorded(user, id, plan);
+      if (order.status === "APPROVED") {
         try {
-          capture = await paypalRequest<Record<string, unknown>>(
-            accessToken,
-            `/v2/checkout/orders/${encodeURIComponent(orderId)}/capture`,
-            {
-              method: "POST",
-            },
-          );
-        } catch (error) {
-          const refreshedOrder = await paypalRequest<Record<string, unknown>>(
-            accessToken,
-            `/v2/checkout/orders/${encodeURIComponent(orderId)}`,
-            {
-              method: "GET",
-            },
-          );
-          const refreshedStatus = getOrderStatus(refreshedOrder);
-          if (refreshedStatus !== "COMPLETED") {
-            throw error;
-          }
-          capture = refreshedOrder;
-        }
+          await paypal(path + "/capture", {
+            method: "POST", headers: { "PayPal-Request-Id": "cap-" + id }, body: "{}",
+          }, token);
+        } catch { /* The capture may already have succeeded. Read the order again. */ }
+        order = await paypal(path, {}, token);
       }
-
-      const status = getOrderStatus(capture) || getOrderStatus(order);
-      if (status !== "COMPLETED" && status !== "APPROVED") {
-        return json({ error: "PayPal checkout was not completed." }, 400);
-      }
-
-      const subscriptionAfterCapture = await admin
-        .from("subscriptions")
-        .select("*")
-        .eq("user_id", user.id)
-        .eq("payment_order_id", orderId)
-        .maybeSingle();
-      if (subscriptionAfterCapture.data) {
-        const capturedAmount = getCapturedAmount(capture, plan);
-        const { data: transaction } = await admin
-          .from("payment_transactions")
-          .upsert(
-            {
-              user_id: user.id,
-              subscription_id: (subscriptionAfterCapture.data as any).id,
-              provider: "paypal",
-              provider_order_id: orderId,
-              provider_capture_id: getCaptureId(capture),
-              provider_payer_id: getPayerId(capture) ?? getPayerId(order),
-              status,
-              plan_slug: plan.id,
-              plan_name: plan.name,
-              amount: capturedAmount.amount,
-              currency: capturedAmount.currency,
-              raw_payload: capture,
-              updated_at: new Date().toISOString(),
-            },
-            { onConflict: "provider,provider_order_id" },
-          )
-          .select("id")
-          .single();
-
-        if ((transaction as any)?.id) {
-          await admin
-            .from("subscriptions")
-            .update({
-              latest_payment_transaction_id: (transaction as any).id,
-              updated_at: new Date().toISOString(),
-            })
-            .eq("id", (subscriptionAfterCapture.data as any).id);
-        }
-
-        return json({
-          order_id: orderId,
-          plan_id: plan.id,
-          subscription: subscriptionAfterCapture.data,
-        });
-      }
-
-      const payerId = getPayerId(capture) ?? getPayerId(order);
-      const subscription = await createSubscriptionRecord({ userId: user.id, orderId, payerId, plan, capture });
-
-      return json({
-        order_id: orderId,
-        plan_id: plan.id,
-        subscription,
-      });
+      const subscription = await grantCompleted(order, id, user, plan);
+      return json({ order_id: id, plan_id: plan, subscription });
     }
-
+    if (body.action === "recover_orders") {
+      const { data: pending, error } = await admin.from("payment_transactions")
+        .select("provider_order_id").eq("user_id", user).eq("provider", "paypal")
+        .eq("status", "CREATED").order("created_at", { ascending: false }).limit(20);
+      if (error) throw new Error("Unable to check pending purchases");
+      if (!pending?.length) return json({ recovered: 0 });
+      const token = await accessToken();
+      let recovered = 0;
+      for (const row of pending) {
+        const id = row.provider_order_id;
+        if (!/^[A-Z0-9]{10,40}$/.test(id)) continue;
+        try {
+          const order = await paypal("/v2/checkout/orders/" + id, {}, token);
+          const plan = checkOrder(order, id, user);
+          if (order.status === "COMPLETED") {
+            await grantCompleted(order, id, user, plan);
+            recovered++;
+          }
+        } catch { console.error("Unable to reconcile a pending PayPal order"); }
+      }
+      return json({ recovered });
+    }
     return json({ error: "Unsupported action" }, 400);
   } catch (error) {
-    await logAdminError(admin, {
-      source: "paypal-checkout",
-      severity: "error",
-      code: "PAYPAL_CHECKOUT_FAILED",
-      message: "PayPal checkout failed",
-      details: { error: error instanceof Error ? error.message : String(error) },
-    });
-    return json(
-      {
-        error: "Payment checkout failed. Please try again in a few minutes.",
-      },
-      500,
-    );
+    console.error("PayPal checkout failed", error instanceof Error ? error.message : "Unknown error");
+    return json({ error: error instanceof Error ? error.message : "Payment checkout failed." }, 400);
   }
 });

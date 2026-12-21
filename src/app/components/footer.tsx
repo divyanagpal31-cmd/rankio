@@ -80,11 +80,6 @@ export function Footer({ variant = "landing", className, onNavigate }: FooterPro
                 </a>
               </li>
               <li>
-                <Link to="/contact" className="transition-colors hover:text-white" onClick={handleNavigate("/contact")}>
-                  Contact Us
-                </Link>
-              </li>
-              <li>
                 <Link to="/privacy" className="transition-colors hover:text-white" onClick={handleNavigate("/privacy")}>
                   Privacy Policy
                 </Link>
@@ -110,13 +105,13 @@ export function Footer({ variant = "landing", className, onNavigate }: FooterPro
             <h3 className="text-sm font-semibold uppercase tracking-[0.18em]">Connect</h3>
             <ul className="mt-5 space-y-3 text-sm">
               <li>
-                <a href="https://www.linkedin.com" target="_blank" rel="noreferrer" className="transition-colors hover:text-white">
-                  LinkedIn
-                </a>
+                <Link to="/contact" className="transition-colors hover:text-white" onClick={handleNavigate("/contact")}>
+                  Contact Us
+                </Link>
               </li>
               <li>
-                <a href="https://x.com" target="_blank" rel="noreferrer" className="transition-colors hover:text-white">
-                  X (Twitter)
+                <a href="https://www.linkedin.com/company/rankioai" target="_blank" rel="noreferrer" className="transition-colors hover:text-white">
+                  LinkedIn
                 </a>
               </li>
               <li>

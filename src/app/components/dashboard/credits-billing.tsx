@@ -212,7 +212,7 @@ export function CreditsBilling() {
   };
 
   const handleContactSales = () => {
-    window.location.href = "mailto:sales@rankio.ai?subject=Rankio%20Pro%20Plan";
+    window.location.href = "mailto:support@rankio.ai?subject=Rankio%20Pro%20Plan";
   };
 
   const formatStatus = (value?: string | null) => {
